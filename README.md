@@ -2,6 +2,8 @@
 
 Capture any macOS application window silently in the background. No focus stealing, no workflow disruption.
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/shaungori)
+
 A [Claude Cowork](https://claude.ai) skill and standalone Python utility that leverages the macOS Quartz window server API to capture pixel-perfect screenshots of any app window **without** bringing it to the foreground.
 
 ---
