@@ -1,27 +1,60 @@
 # background-screenshot
 
-A [Claude Cowork](https://claude.ai) skill that captures a macOS app window **without bringing it to the foreground**, so your workspace is never disrupted.
+> Capture any macOS application window silently in the background — no focus stealing, no workflow disruption.
 
-## Why
+A [Claude Cowork](https://claude.ai) skill and standalone Python utility that leverages the macOS Quartz window server API to capture pixel-perfect screenshots of any app window **without** bringing it to the foreground.
 
-When Claude uses `computer-use` to look at an app, it normally has to bring that window to the foreground — interrupting whatever you're doing. This skill bypasses that by using macOS's `CGWindowListCopyWindowInfo` API to find the window ID, then `screencapture -l <windowID>` to capture it silently in the background.
+---
 
-Works on any native macOS app (Safari, Finder, Word, Telegram, etc.). Chrome exposes only its menu bar strip via this API due to its custom rendering pipeline.
+## The problem
+
+When an AI agent needs to inspect a running application — read a document, check a browser tab, look at a spreadsheet — the standard approach is to bring that window to the front, take a screenshot, then switch back. This is disruptive: it interrupts focus, triggers unwanted animations, and breaks multi-monitor workflows.
+
+## The solution
+
+macOS exposes all on-screen window metadata (including window IDs) through the `CGWindowListCopyWindowInfo` Quartz API — without requiring the target window to be focused. Once you have the window ID, `screencapture -l <windowID>` captures it silently, at full resolution, with no visible side effects.
+
+This tool wraps both steps into a single command.
+
+---
+
+## Features
+
+- ✅ Zero focus stealing — target app never comes to the foreground
+- ✅ Partial, case-insensitive app name matching (`"safari"` → `"Safari"`)
+- ✅ Intelligent window selection: largest visible, non-transparent window wins
+- ✅ Multi-window support via index parameter
+- ✅ Automatic fallback: lists all capturable apps when name not found
+- ✅ Filters out invisible windows (`alpha = 0`) that would produce blank output
+- ✅ Silent capture (`-x` flag suppresses shutter sound)
+- ✅ Ships as a Claude Cowork `.skill` file — one drag-and-drop to install
+
+---
 
 ## Requirements
 
-- macOS only
-- Python 3.8+
-- `pyobjc-framework-Quartz` Python package:
-  ```
-  pip install pyobjc-framework-Quartz --break-system-packages
-  ```
-- **Screen Recording** permission for the process running Python  
-  (System Settings → Privacy & Security → Screen Recording)
+| Requirement | Notes |
+|---|---|
+| macOS 12+ | Uses `CGWindowListCopyWindowInfo` + `screencapture -l` |
+| Python 3.8+ | Tested on 3.11, 3.13 |
+| `pyobjc-framework-Quartz` | Quartz bindings for Python |
+| Screen Recording permission | Grant to Terminal / your Python process in System Settings → Privacy & Security |
 
-## Install as a Cowork skill
+Install the Python dependency:
+
+```bash
+pip install pyobjc-framework-Quartz --break-system-packages
+```
+
+---
+
+## Install as a Claude Cowork skill
 
 Download [`background-screenshot.skill`](./background-screenshot.skill) and drag it into Claude Cowork.
+
+Once installed, Claude will automatically use it whenever it needs to inspect a background window — for example: *"check what's open in Safari without switching to it"*, *"read the Excel file in the background"*, or *"screenshot that app without interrupting me"*.
+
+---
 
 ## Standalone usage
 
@@ -29,31 +62,61 @@ Download [`background-screenshot.skill`](./background-screenshot.skill) and drag
 python scripts/window_screenshot.py "App Name" output.png [window_index]
 ```
 
-**Examples:**
+### Examples
+
 ```bash
-# Capture the frontmost Safari window (without focusing it)
-python scripts/window_screenshot.py "Safari" /tmp/safari.png
+# Capture Safari's main window (silent, no focus change)
+python scripts/window_screenshot.py "Safari" ~/Desktop/safari_shot.png
 
-# Capture the second Chrome window
-python scripts/window_screenshot.py "Chrome" /tmp/chrome.png 1
+# Capture Microsoft Excel
+python scripts/window_screenshot.py "Excel" /tmp/excel.png
 
-# List available apps if app name isn't found
-python scripts/window_screenshot.py "unknown" /tmp/x.png
+# Capture the second Chrome window (index 1)
+python scripts/window_screenshot.py "Chrome" /tmp/chrome_2.png 1
+
+# App name not found? Get a list of all capturable apps
+python scripts/window_screenshot.py "typo" /tmp/x.png
+# → Error: no visible window found for app 'typo'.
+# → Apps with visible windows right now:
+# →   Finder
+# →   Google Chrome
+# →   Safari
+# →   ...
 ```
+
+---
 
 ## How it works
 
-1. Calls `CGWindowListCopyWindowInfo` to enumerate all windows on the system
-2. Filters by app name (partial, case-insensitive match), minimum area (≥5000 px²), and alpha (≥0.1 — skips invisible/transparent windows)
-3. Sorts by area descending so the largest visible window is selected by default
-4. Calls `screencapture -l <windowID> -x <output>` — the `-l` flag captures by window ID without focusing, `-x` suppresses the shutter sound
+```
+1. CGWindowListCopyWindowInfo()
+   → enumerates every window on the display, including background ones
+   → returns metadata: owner name, window ID, bounds, layer, alpha
+
+2. Filter & rank
+   → drop windows with area < 5000 px² (icons, decorations)
+   → drop windows with alpha < 0.1 (invisible — would produce blank output)
+   → sort by area descending: largest visible window = best candidate
+
+3. screencapture -l <windowID> -x <output.png>
+   → -l  captures by window ID, no focus change required
+   → -x  suppresses the camera shutter sound
+   → output is a lossless PNG at the window's native resolution
+```
+
+---
 
 ## Limitations
 
-- **Chrome**: only the menu bar strip is accessible via this API. Chrome's page content uses a private compositor and isn't exposed as a standard CGWindow.
-- **DRM content** (e.g. Netflix in a browser): macOS blocks window capture for protected content.
-- **Blank output**: if the screenshot is solid white, check Screen Recording permission.
+| App / Scenario | Behavior |
+|---|---|
+| **Google Chrome** | Only the menu bar strip (~1800×39) is exposed via CGWindow. Chrome's page renderer uses a private GPU compositor layer not visible to this API. |
+| **DRM-protected content** | macOS blocks window capture for protected streams (Netflix, Apple TV+, etc.) — output will be black. |
+| **Screen Recording denied** | Output is solid white. Grant permission in System Settings → Privacy & Security → Screen Recording. |
+| **Minimized windows** | Minimized windows report `alpha = 0` and are skipped. |
+
+---
 
 ## License
 
-MIT
+MIT © 2026 Shaun Gioele
