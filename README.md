@@ -1,22 +1,43 @@
 # background-screenshot
 
-Capture any macOS application window silently in the background. No focus stealing, no workflow disruption.
-
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/shaungori)
 
-A [Claude Cowork](https://claude.ai) skill and standalone Python utility that leverages the macOS Quartz window server API to capture pixel-perfect screenshots of any app window **without** bringing it to the foreground.
+Capture any macOS application window silently in the background. No focus stealing, no workflow disruption.
+
+A [Claude Cowork](https://claude.ai) skill and standalone Python utility that captures pixel-perfect screenshots of any app window without bringing it to the foreground.
+
+Two capture engines depending on the target:
+- **Quartz API** for all native macOS apps (Finder, Safari, Word, Excel, Terminal, etc.)
+- **Chrome DevTools Protocol (CDP)** for Chrome — captures actual page content, not just the toolbar. Falls back to Quartz automatically if CDP is not available.
 
 ---
 
-## The problem
+## Quick start
 
-When an AI agent needs to inspect a running application (read a document, check a browser tab, look at a spreadsheet), the standard approach is to bring that window to the front, take a screenshot, then switch back. This is disruptive: it interrupts focus, triggers unwanted animations, and breaks multi-monitor workflows.
+```bash
+# Clone
+git clone https://github.com/korisame/background-screenshot
+cd background-screenshot
 
-## The solution
+# One-time setup (installs dependencies, enables Chrome debugging)
+bash scripts/setup.sh
 
-macOS exposes all on-screen window metadata (including window IDs) through the `CGWindowListCopyWindowInfo` Quartz API without requiring the target window to be focused. Once you have the window ID, `screencapture -l <windowID>` captures it silently, at full resolution, with no visible side effects.
+# Capture any app
+bash scripts/capture.sh "Safari" ~/Desktop/safari.png
+bash scripts/capture.sh "excel" ~/Desktop/excel.png
+bash scripts/capture.sh "chrome" ~/Desktop/chrome.png
 
-This tool wraps both steps into a single command.
+# See all available apps and windows
+bash scripts/capture.sh --list
+```
+
+---
+
+## Install as a Claude Cowork skill
+
+Download [`background-screenshot.skill`](./background-screenshot.skill) and drag it into Claude Cowork.
+
+Once installed, Claude uses this automatically whenever it needs to inspect a background app — no more focus stealing.
 
 ---
 
@@ -24,12 +45,13 @@ This tool wraps both steps into a single command.
 
 - Zero focus stealing: target app never comes to the foreground
 - Partial, case-insensitive app name matching (`"safari"` finds `"Safari"`)
-- Intelligent window selection: largest visible, non-transparent window wins
-- Multi-window support via index parameter
-- Automatic fallback: lists all capturable apps when name not found
-- Filters out invisible windows (`alpha = 0`) that would produce blank output
-- Silent capture (`-x` flag suppresses shutter sound)
-- Ships as a Claude Cowork `.skill` file: one drag-and-drop to install
+- Chrome DevTools Protocol support: captures actual web page content for Chrome tabs
+- Automatic CDP fallback to Quartz if Chrome debug port is not available
+- Filter by window title (`--title "keyword"`) for apps with many windows
+- Filter Chrome tabs by URL (`--url "github.com"`)
+- `--list` mode: shows all apps, windows, and Chrome tab titles at once
+- Auto-installs `pyobjc-framework-Quartz` if not present
+- Silent capture (no shutter sound)
 
 ---
 
@@ -39,52 +61,57 @@ This tool wraps both steps into a single command.
 |---|---|
 | macOS 12+ | Uses `CGWindowListCopyWindowInfo` + `screencapture -l` |
 | Python 3.8+ | Tested on 3.11, 3.13 |
-| `pyobjc-framework-Quartz` | Quartz bindings for Python |
-| Screen Recording permission | Grant to Terminal / your Python process in System Settings -> Privacy & Security |
-
-Install the Python dependency:
-
-```bash
-pip install pyobjc-framework-Quartz --break-system-packages
-```
+| `pyobjc-framework-Quartz` | Auto-installed by `setup.sh` and `capture.sh` |
+| Screen Recording permission | Grant to Terminal in System Settings -> Privacy & Security |
 
 ---
 
-## Install as a Claude Cowork skill
+## Usage
 
-Download [`background-screenshot.skill`](./background-screenshot.skill) and drag it into Claude Cowork.
-
-Once installed, Claude will automatically use it whenever it needs to inspect a background window, for example: "check what's open in Safari without switching to it", "read the Excel file in the background", or "screenshot that app without interrupting me".
-
----
-
-## Standalone usage
+### All apps (Quartz engine)
 
 ```bash
-python scripts/window_screenshot.py "App Name" output.png [window_index]
+# Capture frontmost / largest window
+bash scripts/capture.sh "App Name" output.png
+
+# Filter by window title
+bash scripts/capture.sh "Safari" output.png --title "GitHub"
+
+# Capture second window (index 1)
+bash scripts/capture.sh "Excel" output.png 1
+
+# List all apps and windows
+bash scripts/capture.sh --list
 ```
 
-### Examples
+### Chrome (CDP engine with Quartz fallback)
 
 ```bash
-# Capture Safari's main window (silent, no focus change)
-python scripts/window_screenshot.py "Safari" ~/Desktop/safari_shot.png
+# Capture frontmost Chrome tab
+bash scripts/capture.sh "chrome" output.png
 
-# Capture Microsoft Excel
-python scripts/window_screenshot.py "Excel" /tmp/excel.png
+# Capture specific tab by title
+bash scripts/capture.sh "chrome" output.png --title "GitHub"
 
-# Capture the second Chrome window (index 1)
-python scripts/window_screenshot.py "Chrome" /tmp/chrome_2.png 1
+# Capture specific tab by URL
+bash scripts/capture.sh "chrome" output.png --url "notion.so"
 
-# App name not found? Get a list of all capturable apps
-python scripts/window_screenshot.py "typo" /tmp/x.png
-# Output:
-#   Error: no visible window found for app 'typo'.
-#   Apps with visible windows right now:
-#     Finder
-#     Google Chrome
-#     Safari
-#     ...
+# List all Chrome tabs
+bash scripts/capture.sh chrome --list
+```
+
+### Enable Chrome CDP (run once)
+
+CDP gives full-page captures beyond the visible viewport. Requires Chrome to start with remote debugging enabled:
+
+```bash
+bash scripts/setup.sh
+```
+
+Or manually:
+```bash
+# Quit Chrome first, then:
+open -a "Google Chrome" --args --remote-debugging-port=9222
 ```
 
 ---
@@ -92,34 +119,45 @@ python scripts/window_screenshot.py "typo" /tmp/x.png
 ## How it works
 
 ```
-1. CGWindowListCopyWindowInfo()
-   Enumerates every window on the display, including background ones.
-   Returns metadata: owner name, window ID, bounds, layer, alpha.
+Quartz path:
+  1. CGWindowListCopyWindowInfo() enumerates every window on the display
+  2. Filter by app name, min area (>=5000px2), alpha (>=0.1)
+  3. Sort by area desc: largest visible window = best candidate
+  4. screencapture -l <windowID> -x output.png
+     (-l = capture by ID without focus, -x = no shutter sound)
 
-2. Filter and rank
-   Drop windows with area < 5000 px2 (icons, decorations).
-   Drop windows with alpha < 0.1 (invisible, would produce blank output).
-   Sort by area descending: largest visible window = best candidate.
-
-3. screencapture -l <windowID> -x <output.png>
-   -l captures by window ID with no focus change required.
-   -x suppresses the camera shutter sound.
-   Output is a lossless PNG at the window's native resolution.
+CDP path (Chrome):
+  1. GET http://localhost:9222/json — list all Chrome tabs
+  2. Filter by title or URL keyword
+  3. WebSocket connect to tab's debugger URL
+  4. Send Page.captureScreenshot (captureBeyondViewport: true)
+  5. Decode base64 PNG response and save
 ```
+
+---
+
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `scripts/capture.sh` | Universal entry point — routes Chrome to CDP, others to Quartz |
+| `scripts/window_screenshot.py` | Quartz-based capture for all native macOS apps |
+| `scripts/capture_chrome.py` | CDP-based capture for Chrome tabs |
+| `scripts/setup.sh` | One-time setup: install deps, enable Chrome debugging, check permissions |
 
 ---
 
 ## Limitations
 
-| App / Scenario | Behavior |
+| Scenario | Behavior |
 |---|---|
-| **Google Chrome** | Only the menu bar strip (~1800x39) is exposed via CGWindow. Chrome's page renderer uses a private GPU compositor layer not visible to this API. |
-| **DRM-protected content** | macOS blocks window capture for protected streams (Netflix, Apple TV+, etc.). Output will be black. |
-| **Screen Recording denied** | Output is solid white. Grant permission in System Settings -> Privacy & Security -> Screen Recording. |
-| **Minimized windows** | Minimized windows report `alpha = 0` and are skipped. |
+| Chrome without CDP | Falls back to Quartz (captures full Chrome window including page) |
+| DRM content (Netflix, etc.) | macOS blocks capture; output is black |
+| Screen Recording denied | Output is solid white |
+| Minimized windows | Skipped (alpha = 0) |
 
 ---
 
 ## License
 
-MIT (c) 2026 Shaun Gioele
+MIT (c) 2026 Shaun Gori
