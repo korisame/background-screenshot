@@ -4,7 +4,9 @@
 
 Capture any macOS application window silently in the background. No focus stealing, no workflow disruption.
 
-A [Claude Cowork](https://claude.ai) skill and standalone Python utility that captures pixel-perfect screenshots of any app window without bringing it to the foreground.
+A standalone Python utility and agent skill for [Claude Cowork](https://claude.ai), [Hermes](https://github.com/NousResearch/hermes-agent), and [OpenClaw](https://github.com/openclaw/openclaw).
+
+![demo](demo.gif)
 
 Two capture engines depending on the target:
 - **Quartz API** for all native macOS apps (Finder, Safari, Word, Excel, Terminal, etc.)
@@ -15,7 +17,6 @@ Two capture engines depending on the target:
 ## Quick start
 
 ```bash
-# Clone
 git clone https://github.com/korisame/background-screenshot
 cd background-screenshot
 
@@ -33,11 +34,37 @@ bash scripts/capture.sh --list
 
 ---
 
-## Install as a Claude Cowork skill
+## Install as an AI agent skill
+
+Once installed, the agent uses this automatically whenever it needs to inspect a background app — no more focus stealing.
+
+### Claude Cowork
 
 Download [`background-screenshot.skill`](./background-screenshot.skill) and drag it into Claude Cowork.
 
-Once installed, Claude uses this automatically whenever it needs to inspect a background app — no more focus stealing.
+### Hermes
+
+```bash
+cp -r hermes-skill ~/.hermes/skills/macos/background-screenshot
+```
+
+Or install directly from this repo:
+
+```bash
+hermes skills install github:korisame/background-screenshot#hermes-skill
+```
+
+### OpenClaw
+
+```bash
+cp -r openclaw-skill ~/.openclaw/skills/background-screenshot
+```
+
+Or via ClawHub CLI (once listed):
+
+```bash
+openclaw skills install background-screenshot
+```
 
 ---
 
@@ -52,6 +79,7 @@ Once installed, Claude uses this automatically whenever it needs to inspect a ba
 - `--list` mode: shows all apps, windows, and Chrome tab titles at once
 - Auto-installs `pyobjc-framework-Quartz` if not present
 - Silent capture (no shutter sound)
+- Works with Hermes, OpenClaw, and Claude Cowork
 
 ---
 
@@ -109,8 +137,8 @@ bash scripts/setup.sh
 ```
 
 Or manually:
+
 ```bash
-# Quit Chrome first, then:
 open -a "Google Chrome" --args --remote-debugging-port=9222
 ```
 
@@ -127,7 +155,7 @@ Quartz path:
      (-l = capture by ID without focus, -x = no shutter sound)
 
 CDP path (Chrome):
-  1. GET http://localhost:9222/json — list all Chrome tabs
+  1. GET http://localhost:9222/json -- list all Chrome tabs
   2. Filter by title or URL keyword
   3. WebSocket connect to tab's debugger URL
   4. Send Page.captureScreenshot (captureBeyondViewport: true)
@@ -140,10 +168,20 @@ CDP path (Chrome):
 
 | Script | Purpose |
 |---|---|
-| `scripts/capture.sh` | Universal entry point — routes Chrome to CDP, others to Quartz |
+| `scripts/capture.sh` | Universal entry point -- routes Chrome to CDP, others to Quartz |
 | `scripts/window_screenshot.py` | Quartz-based capture for all native macOS apps |
 | `scripts/capture_chrome.py` | CDP-based capture for Chrome tabs |
 | `scripts/setup.sh` | One-time setup: install deps, enable Chrome debugging, check permissions |
+
+---
+
+## Agent skill directories
+
+| Directory | For |
+|---|---|
+| `hermes-skill/` | Hermes agent (`~/.hermes/skills/`) |
+| `openclaw-skill/` | OpenClaw agent (`~/.openclaw/skills/`) |
+| `SKILL.md` + `.skill` | Claude Cowork |
 
 ---
 
